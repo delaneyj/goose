@@ -13,6 +13,7 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
 add_executable(goose
     src/main.cpp
     src/process.cpp
+    src/progress.cpp
     src/version.cpp
     src/process.h
     src/progress.cpp
@@ -250,4 +251,35 @@ if(GOOSE_BUILD_LSP_TESTS)
     enable_testing()
     add_test(NAME lsp_call_hierarchy COMMAND goose_lsp_test
         "${CMAKE_CURRENT_SOURCE_DIR}/stdlib" "${CMAKE_CURRENT_BINARY_DIR}/lsp_calls.goose")
+endif()
+
+# Static C-emitting frontend library for hosts such as Ion. The full goose
+# executable above still owns the CLI, LSP, formatter, JIT and build tools.
+add_library(goosefrontend STATIC
+    src/frontend.cpp
+    src/process.cpp
+    src/progress.cpp
+    src/version.cpp
+    src/shaderc.c
+)
+target_include_directories(goosefrontend
+    PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    PRIVATE "${CMAKE_BINARY_DIR}/generated"
+    PRIVATE "${CMAKE_BINARY_DIR}/version"
+    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/subprocess"
+    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/cute_spirv"
+)
+target_link_libraries(goosefrontend PRIVATE Threads::Threads)
+add_dependencies(goosefrontend goose_version)
+set_target_properties(goosefrontend PROPERTIES
+    CXX_STANDARD 20
+    CXX_STANDARD_REQUIRED ON
+    C_STANDARD 11
+    C_EXTENSIONS ON
+    POSITION_INDEPENDENT_CODE ON
+)
+if(MSVC)
+    target_compile_options(goosefrontend PRIVATE /W0)
+else()
+    set_source_files_properties(src/shaderc.c PROPERTIES COMPILE_OPTIONS "-w")
 endif()
