@@ -2595,6 +2595,26 @@ fn main() { if k == 0 { print(wrap().b); } else { print(second().d.len, start.b)
         else:
             r.ok(f"shared fills {f.name}")
     r.show_task(shared_fills)
+    # A global whose value is all zero bytes is not written at the start
+    # (InitGlobalValue); one that only equals zero, or is null, is.
+    def zero_globals():
+        f = HERE / "codegen" / "global_zero_values.goose"
+        cfile = gendir / "global_zero_values-init.c"
+        code, out, err = r.goose("-O1", "-o", cfile, f)
+        if code != 0:
+            r.fail(f"zero globals {f.name}", out + err)
+            return
+        init = re.search(r"^static void gs_init_globals\(void\) \{\n(.*?)^\}\n",
+                         cfile.read_text(), re.MULTILINE | re.DOTALL)
+        names = re.findall(r"^var ((?:zero|keep)_\w+)", f.read_text(encoding="utf-8"), re.MULTILINE)
+        bad = [n for n in names if not init or
+               bool(re.search(rf"\b{n}_g\b", init[1])) != n.startswith("keep_")]
+        if bad or not names:
+            r.fail(f"zero globals {f.name}", "written and zero, or not written and not zero: " +
+                   ", ".join(bad))
+        else:
+            r.ok(f"zero globals {f.name}")
+    r.show_task(zero_globals)
 
     # Every annotated regression, including the expected-abort cases. These
     # describe the O1 pass; O0/O2 execution checks semantics.

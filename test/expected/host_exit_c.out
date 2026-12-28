@@ -1,7 +1,7 @@
-main: calls 0 seen 0
+main: calls 0 seen 0 zeros 0 sevens 7000
 round 0: 1 2
-main: calls 0 seen 0
+main: calls 0 seen 0 zeros 0 sevens 7000
 round 1: 1 2
-main: calls 0 seen 0
+main: calls 0 seen 0 zeros 0 sevens 7000
 round 2: 1 2
 host done

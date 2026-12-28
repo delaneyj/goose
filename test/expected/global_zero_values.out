@@ -1,0 +1,10 @@
+0 0 0.0 0.0 false true
+inf inf inf
+0 [0.0, 0.0, 0.0] [0, 0, 0, 0]
+Cell { 0, 0.0, false } Cell { 0, 0.0, false } Cell { 0, 0.0, false } Tile { 0, false } Cell { 0, 0.0, false }
+[Cell { 0, 0.0, false }, Cell { 0, 0.0, false }, Cell { 0, 0.0, false }] [[0, 0], [0, 0], [0, 0], [0, 0]] true
+0 []
+1 [5]
+-inf -inf -inf -inf -inf
+null null null null Step { null, 0 }
+2 [0, 0] [0, 0, 1] true Level { 0, 100 }

@@ -1868,6 +1868,7 @@ struct CodeGen {
     string ElemValue(Node *n, TypeExpr *elem);
     void StoreElemAt(Node *n, TypeExpr *elem, const string &e, const string &ev, Line ln);
     bool CheckFillBytes(Node *n, TypeExpr *t, int &byte);
+    bool ZeroBytes(Node *n, TypeExpr *t);
     bool UniformFillByte(Node *n, TypeExpr *t, int &byte);
     void EmitAppend(vector<Node *> &an, Line ln, bool nobc);
     vector<string> EmitAlloc(Call *c, vector<Node *> &an, Line ln);
