@@ -526,13 +526,7 @@ fn binary_search<T, F>(xs: T[:], v: T) -> i64, bool {
 
 // The first / last occurrence of a subsequence, -1 if none.
 fn find<T>(xs: T[:], sub: T[:]) -> i64 {
-    if sub.len == 0 { return 0; }
-    var i = 0;
-    while i + sub.len <= xs.len {
-        if xs[i] == sub[0] && xs[i..i + sub.len] == sub { return i; }
-        i += 1;
-    }
-    return -1;
+    return find_detail::search(xs, sub);
 }
 fn rfind<T>(xs: T[:], sub: T[:]) -> i64 {
     if sub.len == 0 { return xs.len; }
@@ -543,6 +537,61 @@ fn rfind<T>(xs: T[:], sub: T[:]) -> i64 {
         i -= 1;
     }
     return -1;
+}
+
+// A u8[:] has an overload here rather than in find itself, where a call that
+// passes an array would match both.
+fn find_detail::search<T>(xs: T[:], sub: T[:]) -> i64 { scan(xs, sub) }
+
+// By find_pair, which tests a block of positions at a time for the first and
+// the last byte of sub. Preparing that costs more than it saves on a short xs.
+// A position it stops at in vain costs about what MISS positions of a plain
+// loop do, so such a loop takes over where they turn out to be that common.
+fn find_detail::search(xs: u8[:], sub: u8[:]) -> i64 {
+    if sub.len == 0 || xs.len < sub.len + SHORT { return scan(xs, sub); }
+    let first = one_byte(sub[0]);
+    let last = one_byte(sub[sub.len - 1]);
+    var from = 0;
+    var misses = 0;
+    while misses * MISS <= from {
+        if from < 0 || from > xs.len { return -1; }
+        let rest = xs[from..];
+        let i = find_pair(rest, first, sub.len - 1, last);
+        if i < 0 { return -1; }
+        if i < rest.len && starts_with(rest[i..], sub) { return from + i; }
+        from += i + 1;
+        misses += 1;
+    }
+    for i in max(from, 0)..xs.len {
+        if xs[i] == sub[0] && starts_with(xs[i..], sub) { return i; }
+    }
+    return -1;
+}
+
+// The positions from which find_pair is worth preparing, as measured with
+// clang -O2 on x86-64, and those one of its stops is worth.
+let find_detail::SHORT = 48;
+let find_detail::MISS = 16;
+
+// One position at a time.
+fn find_detail::scan<T>(xs: T[:], sub: T[:]) -> i64 {
+    if sub.len == 0 { return 0; }
+    var i = 0;
+    while i + sub.len <= xs.len {
+        if xs[i] == sub[0] && xs[i..i + sub.len] == sub { return i; }
+        i += 1;
+    }
+    return -1;
+}
+
+// byte_set of one byte, without going over the other 255.
+fn find_detail::one_byte(b: u8) -> ByteSet {
+    var s = ByteSet { members: [false; 256], kind: 1, invert: false, bytes: [b; 3], lo: [0; 16],
+                      hi: [0; 16] };
+    s.members[b] = true;
+    let bit = (1 << ((b >> 4) & 7)) as u8;
+    if b < 128 { s.lo[b & 15] = bit; } else { s.hi[b & 15] = bit; }
+    return s;
 }
 
 fn starts_with<T>(xs: T[:], p: T[:]) -> bool { p.len <= xs.len && xs[..p.len] == p }

@@ -293,7 +293,9 @@ fn starts_with<T>(xs: T[:], p: T[:]) -> bool   fn ends_with<T>(xs: T[:], p: T[:]
 
 `find`/`rfind`/`starts_with`/`ends_with` are generic over the element, so
 they are the string functions too: `find(line, "://")`. `find` and `rfind`
-compare a whole subsequence only where its first element matches.
+compare a whole subsequence only where its first element matches. On bytes,
+`find` looks for the first and the last byte of `sub` together with
+[`find_pair`](#byte-sets) where `xs` is long enough for that to pay.
 (The function is named `position` rather than `index_of` because
 `index_of` is the builtin that turns an element reference into its index.)
 `min(xs)`, `max(xs)`, `min_by` and `max_by` keep no bounds check, so a
