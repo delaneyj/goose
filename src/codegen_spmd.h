@@ -196,6 +196,24 @@ struct Spmd {
     // leaves the body names and writes.
     VarDef *ownvd = nullptr;
     vector<char> ownused, ownwritten;
+    // The reductions the lanes accumulate: a variable of the enclosing
+    // function that every lane has its own of, from the operator's identity,
+    // folded into the variable behind the vector loop. The operators are
+    // the bitwise ones, whose result no grouping changes.
+    static bool LaneReduction(const VarDef *vd, ReduceOp op) {
+        return IsInt(vd->type) && (op == RO_AND || op == RO_OR || op == RO_XOR);
+    }
+    // Whether the body looks bytes up in a table a shuffle can hold. A loop
+    // with a reduction is lowered for that alone: the C compiler runs such
+    // lookups one by one, but accumulates most other loops in several
+    // registers at once, which the one accumulator here is slower than.
+    bool shuffles = false;
+    // A fixed array of 16 bytes, and an index of one.
+    bool ByteTable16(TypeExpr *at, TypeExpr *it) {
+        auto u8t = cg.ast.inttypes[IS_U8];
+        return it && SameT(it, u8t) && IsArrayKind(at, A_FIXED) && SameT(at->arr->sub, u8t) &&
+               cg.ArrSize(at->arr) == 16;
+    }
 
     struct CCtl {
         const Node *node;
@@ -916,6 +934,7 @@ struct Spmd {
                         "(a scatter)");
             return false;
         }
+        shuffles = shuffles || ByteTable16(cg.OperandT(ix->obj->exprtype), it);
         // A gather. An index whose values fit an i32 is computed as one.
         uint32_t acc = 0;
         if (Bits(it) > 32 && FitsNode(ix->idx, acc)) Count(cg.ast.inttypes[IS_I32]);
@@ -1637,6 +1656,7 @@ struct Spmd {
         for (auto d : { loop->vdef, loop->idxdef })
             if (d) env.insert(d);
         if (ownvd) env.insert(ownvd);
+        for (auto &[vd, op] : loop->reductions) env.insert(vd);
         return env;
     }
 
@@ -1651,6 +1671,7 @@ struct Spmd {
             nmask = curmask = 0;
             pend.clear();
             cctl.clear();
+            shuffles = false;
             eshape.clear();
             diverts.clear();
             order.clear();
@@ -1678,6 +1699,15 @@ struct Spmd {
                     if (ownused[i]) Count(ls[i].t);
             } else if (seqelem && (!elemref || IsLane(seqelem))) {
                 CountT(seqelem);
+            }
+            // A reduction's accumulator is a variable of the lanes declared
+            // ahead of the body.
+            for (auto &[vd, op] : loop->reductions) {
+                auto &b = vars[vd];
+                b.shape = SV;
+                b.declmask = 0;
+                b.body = true;
+                Count(vd->type);
             }
             cctl.push_back({ loop, 0, nullptr, true });
             CBlock(loop->body);
@@ -2664,9 +2694,7 @@ struct Spmd {
         pl.ix = NewV(pl.it, ToVec(iv, pl.it));
         // A shuffle reads only the 16 bytes of this fixed array. The check below,
         // or the proof that removed it, keeps every active lane in range.
-        auto u8t = cg.ast.inttypes[IS_U8];
-        pl.lut16 = unit == 8 && SameT(pl.it, u8t) && SameT(v.elem, u8t) &&
-                   IsArrayKind(lv.t, A_FIXED) && cg.ArrSize(lv.t->arr) == 16;
+        pl.lut16 = unit == 8 && ByteTable16(lv.t, pl.it);
         if (pl.lut16) EmitByteLookup16();
         // The check BCE kept; under GOOSE_SPMD_RANGECHECK, every one.
         if (!ix->nobc || cg.spmdcheck)
@@ -3779,6 +3807,17 @@ struct Spmd {
         if (IntBits(ct->intstorage) < 64) more = cat("(int64_t)", hiv, " - (int64_t)", ctr, " >= ", w);
         else if (fromzero && !IsUnsigned(ct->intstorage)) more = cat(hiv, " - ", ctr, " >= ", w);
         else more = cat(ctr, " < ", hiv, " && (uint64_t)", hiv, " - (uint64_t)", ctr, " >= (uint64_t)", w);
+        // The reductions' accumulators, where there is a vector to run.
+        auto &reds = loop->reductions;
+        if (!reds.empty()) {
+            L("if (", more, ") {");
+            cg.ind++;
+            for (auto &[vd, op] : reds) {
+                vname[vd] = { NewV(vd->type, cat("gs_vsplat(", TN(vd->type), ", ", U, ", ",
+                                                 cg.ReduceIdentity(op, vd->type), ")")) };
+                vdeclm[vd] = "";
+            }
+        }
         L("for (; ", more, "; ", ctr, " += ", w, ") {");
         cg.ind++;
         // The vector's own elements, where they lie.
@@ -3825,6 +3864,31 @@ struct Spmd {
         }
         cg.ind--;
         L("}");
+        if (reds.empty()) return;
+        for (auto &[vd, op] : reds) {
+            // The lanes as 64-bit words, those into one, and its halves into
+            // one element: a bitwise operator minds no lane's bounds.
+            auto loc = cg.VarLoc(vd).s;
+            auto ct = cg.CT(vd->type);
+            auto xs = cg.T();
+            auto ws = cg.T();
+            auto k = cg.T();
+            L(ct, " ", xs, "[", w, "];");
+            L("uint64_t ", ws, "[sizeof ", xs, " / 8];");
+            L("gs_vstore(", TN(vd->type), ", ", U, ", ", xs, ", ", VN(vd), ");");
+            L("memcpy(", ws, ", ", xs, ", sizeof ", ws, ");");
+            auto word = cat(ws, "[0]");
+            auto words = cg.ReduceFold(op, vd->type, word, cat(ws, "[", k, "]"), loop->line);
+            L("for (size_t ", k, " = 1; ", k, " < sizeof ", xs, " / 8; ", k, "++) ", word, " = ", words, ";");
+            for (auto bits = 32; bits >= Bits(vd->type); bits /= 2) {
+                auto halves = cg.ReduceFold(op, vd->type, word, cat("(", word, " >> ", bits, ")"), loop->line);
+                L(word, " = ", halves, ";");
+            }
+            auto all = cg.ReduceFold(op, vd->type, loc, cat("(", ct, ")", word), loop->line);
+            L(loc, " = (", ct, ")(", all, ");");
+        }
+        cg.ind--;
+        L("}");
     }
 };
 
@@ -3855,10 +3919,11 @@ inline bool CodeGen::SpmdLoop(ForLoop *f, TypeExpr *ct, const string &ctr, const
         SpmdNote(f, "not lowered: built for a debugger");
         return false;
     }
-    if (!f->reductions.empty()) {
-        SpmdNote(f, cat("not lowered: a reduction (line ", f->line.line, ")"));
-        return false;
-    }
+    for (auto &[vd, op] : f->reductions)
+        if (!Spmd::LaneReduction(vd, op)) {
+            SpmdNote(f, cat("not lowered: a reduction (line ", f->line.line, ")"));
+            return false;
+        }
     Spmd s(*this, f);
     if (seq) {
         // A binder that is a copy is a value of the lanes; one that is a
@@ -3877,6 +3942,13 @@ inline bool CodeGen::SpmdLoop(ForLoop *f, TypeExpr *ct, const string &ctr, const
         SpmdNote(f, cat("not lowered: ", s.why, " (line ", s.whyline.line, ")"));
         return false;
     }
+    if (!f->reductions.empty() && !(s.shuffles && s.unit == 8)) {
+        SpmdNote(f, cat("not lowered: a reduction (line ", f->line.line, ")"));
+        return false;
+    }
+    // The shuffles need registers of 256 bits: below that a loop with a
+    // reduction is the C compiler's.
+    auto lanes = f->reductions.empty() ? "GS_SPMD" : "GS_SPMD && GS_VBITS > 128";
     vector<const Node *> lanestmts = s.perlaneorder;
     // What the loop may assume of values it tests on entry, where any 64-bit
     // integer fits 32 bits for it: the body classified again with those.
@@ -3895,7 +3967,7 @@ inline bool CodeGen::SpmdLoop(ForLoop *f, TypeExpr *ct, const string &ctr, const
                         s.perlane[n].line.line, ")"));
     L("{");
     ind++;
-    L("#if GS_SPMD");
+    L("#if ", lanes);
     auto hi = hiv;
     if (seq) {
         // The elements stay where they are and as many as they are: a marked
@@ -3957,7 +4029,7 @@ inline bool CodeGen::SpmdLoop(ForLoop *f, TypeExpr *ct, const string &ctr, const
     // compiler to vectorize.
     auto pad = string((size_t)ind * 4, ' ');
     auto ict = seq ? string("int64_t") : CT(ct);
-    scalar(cat("#if GS_SPMD\n", pad, "GS_SPMD_REST\n", pad, "for (; ", ctr, " < ", hi, "; ", ctr,
+    scalar(cat("#if ", lanes, "\n", pad, "GS_SPMD_REST\n", pad, "for (; ", ctr, " < ", hi, "; ", ctr,
                "++) {\n", pad, "#else\n", pad, "GS_SIMD_LOOP\n", pad, "for (", ict, " ", ctr, " = ", lov,
                "; ", ctr, " < ", seq ? cat("(", hiv, ")") : hiv, "; ", ctr, "++) {\n", pad, "#endif"));
     ind--;

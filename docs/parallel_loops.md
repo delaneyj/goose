@@ -540,7 +540,9 @@ straight-line arithmetic on `a[i]` without data-dependent loops. The
 program remains correct either way. Currently, Goose falls back to the C
 compiler for:
 
-* a loop with a reduction ([section 9](#9-what-is-not-there-yet));
+* a loop with a reduction, except an integer one under `&=`, `|=` or `^=`
+  whose body looks bytes up in a fixed array of 16 bytes
+  ([section 9](#9-what-is-not-there-yet));
 * a `match` on a value that differs between iterations, with a `break`,
   `continue` or `return` in an arm;
 * a jump that skips part of an expression, as in
@@ -1207,7 +1209,7 @@ fn main() {
 11.0
 ```
 
-Loops with reductions are not yet lowered by the compiler itself
+Loops with reductions like these are not yet lowered by the compiler itself
 ([section 9](#9-what-is-not-there-yet)); the C compiler vectorizes the
 simple ones.
 
@@ -1326,7 +1328,9 @@ Last
 Parallel loops are still being developed. None of the limitations below
 affect correctness, only performance:
 
-* **SIMD reductions.** Loops with reductions are not lowered by Goose yet
+* **SIMD reductions.** Goose lowers a loop with reductions only where all are
+  integer `&=`, `|=` or `^=` and the body looks bytes up in a fixed array of
+  16 bytes, as `flags |= table[b & 15]` does, and only for AVX2 and AVX-512
   ([section 3](#when-a-loop-is-not-lowered)). The C compiler vectorizes
   straight-line reductions, while branchy bodies with reductions run
   scalar. As a workaround, write per-element results in a lowered loop and
