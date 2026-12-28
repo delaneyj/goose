@@ -2978,7 +2978,7 @@ fn main() { if k == 0 { print(wrap().b); } else { print(second().d.len, start.b)
             if code != 0:
                 r.fail(f"spmd-{who} {name}.goose", out + err)
                 return
-            if not re.search(r"^\s+#if GS_SPMD$", src.read_text(encoding="utf-8"), re.M):
+            if not re.search(r"^\s+#if GS_SPMD\b", src.read_text(encoding="utf-8"), re.M):
                 r.fail(f"spmd-{who} {name}.goose", "no simd for was lowered")
                 return
             x86 = platform.machine().lower() in ("x86_64", "amd64")
