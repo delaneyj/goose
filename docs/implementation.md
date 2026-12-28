@@ -5628,7 +5628,14 @@ cannot spell, is a plain C static all the same (`gshared`):
 instance reads it in place, so a worker never copies it (`ThreadGlobals`
 leaves both kinds out). A `var` of such a type can be assigned as a whole
 and is a member like any other. Everything but the `static const`s is
-initialized by `gs_init_globals` in declaration order.
+initialized by `gs_init_globals` in declaration order, with one exception:
+a value whose bytes are all zero (`ZeroBytes`) is what the storage starts
+as, so it is not written, and the pages of a large table stay untouched. No
+earlier initializer can have written the global, not even through a function
+it calls: that is a compile-time error (spec §11.1). A library's program can
+be started again over the globals its last run left (`goose_exit`), so there
+the zeros are written. For the same reason any other array or struct literal
+is built in the global itself (`Dst::fresh`), not in a temporary and copied.
 
 ### 6.4 The calling convention (C.3)
 

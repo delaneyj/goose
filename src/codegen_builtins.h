@@ -711,6 +711,9 @@ inline bool CodeGen::CheckFillBytes(Node *n, TypeExpr *t, int &byte) {
         }
         case TY_ARRAY: {
             auto al = Is<ArrayLit>(n);
+            // An empty limited array is a zero length; its slots are unused.
+            if (al && t->arr->akind == A_LIMITED)
+                return !al->fillval && !al->capexpr && al->elems.empty() && put(0, 1);
             if (!al || t->arr->akind != A_FIXED) return false;
             if (al->fillval) return CheckFillBytes(al->fillval, t->arr->sub, byte);
             if ((int64_t)al->elems.size() != ArrSize(t->arr)) return false;
@@ -720,6 +723,13 @@ inline bool CodeGen::CheckFillBytes(Node *n, TypeExpr *t, int &byte) {
         }
         default: return false;
     }
+}
+
+// Whether literal n, or a flat default (ZeroDefaultValue), is a value of type
+// t whose every value-bearing byte is zero.
+inline bool CodeGen::ZeroBytes(Node *n, TypeExpr *t) {
+    int byte = 0;
+    return ZeroDefaultValue(n, t) || CheckFillBytes(n, t, byte);
 }
 
 // Whether every value-bearing byte a fill of literal n stores into slots of

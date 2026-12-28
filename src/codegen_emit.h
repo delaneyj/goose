@@ -1026,8 +1026,17 @@ inline void CodeGen::InitGlobalValue(VarDef *d, Node *init) {
     } else if (IsRelRef(d->type)) {
         EmitRelStoreAt(cat("(uint8_t *)&", gnames[d]), d->type, GenX(init),
                        init->line, true, RelValue(init));
+    } else if (!library && ZeroBytes(init, d->type)) {
+        // The global's storage starts as zeros, and nothing can have written
+        // it: naming a global before its initializer has run is an error,
+        // also in a function an earlier initializer calls (§11.1). Leaving
+        // the store out keeps the pages of a large array untouched. A C host
+        // can end a library's program and start it again over the globals
+        // the last run left (goose_exit), so there the zeros are written.
     } else {
-        GenAny(init, Dst { DK_LVALUE, gnames[d], d->type });
+        // For the same reason nothing reads the global while its value is
+        // built there (Dst::fresh).
+        GenAny(init, FreshLv(gnames[d], d->type));
     }
 }
 
