@@ -1995,10 +1995,165 @@ extern fn float_text::frexp(x: f64, e: i32&) -> f64;
 extern pure fn float_text::ldexp(x: f64, e: i32) -> f64;
 
 // The digits of the shortest form of x, finite and not zero, by magnitude:
-// the runtime's own, what print writes, into out, which holds at least 17.
-// Their count, and in `point` the power of ten they are a fraction of:
-// 0.d1 d2 ... dn * 10^point.
-extern fn float_text::shortest_digits(x: f64, out: u8[:], point: i64&) -> i64 = "gs_f64_digits";
+// what print writes, into out, which holds at least 17. Their count, and in
+// `point` the power of ten they are a fraction of: 0.d1 d2 ... dn * 10^point.
+fn float_text::shortest_digits(x: f64, out: u8[:], point: i64&) -> i64 {
+    let len, p = ryu_digits(x, out);
+    guard len > 0 else { return exact_digits(x, out, point); }
+    point = p;
+    return len;
+}
+
+// shortest_digits for every x, by the runtime in big integers: more than ten
+// times the work of ryu_digits, which finds the same digits in its range.
+extern fn float_text::exact_digits(x: f64, out: u8[:], point: i64&) -> i64 = "gs_f64_digits";
+
+// shortest_digits for |x| in about [1e-10, 2^51], as the count and the power
+// of ten; a count of 0 for any other x, zero, NaN and the infinities
+// included. This is ryu's digit loop, run on exact values instead of ryu's
+// tables: with |x| = m * 2^-sh and k chosen to give |x| * 10^k 18 or 19
+// digits, |x| * 10^k and the bounds of the interval that reads back as x,
+// half an ulp either side (a quarter below a power of two), are 4m * 5^k and
+// 2 * 5^k apart in units of 2^(k - sh - 2): 128-bit integers, which shifted
+// right give ryu's vr, vp and vm, and the bits shifted out whether each is
+// exact. The range is where 5^k fits a u64 and the shift is within one.
+inline fn float_text::ryu_digits(x: f64, out: u8[:]) -> i64, i64 {
+    let b = bits_of(x);
+    let be = ((b >> 52) & 0x7FF) as! i64;
+    let frac = b & 0xFFFFFFFFFFFFF;
+    let k = 17 - (((be - 1023) * 78913) >> 18);     // 17 - floor(log10(2^(be - 1023)))
+    let t = 1077 - be - k;                          // sh + 2 - k, sh = 1075 - be
+    guard k >= 0 && k <= 27 && t >= 1 && t <= 63 else { return 0, 0; }
+    let m = frac | 0x10000000000000;
+    let even = (m & 1) == 0;
+    let p = POW5[k];
+    let nh, nl = mul_wide(m, p);
+    // 4x, and the upper and lower bounds.
+    let xh = (nh << 2) | (nl >> 62);
+    let xl = nl << 2;
+    var uh = xh;
+    var ul = xl;
+    for i in 2 {
+        ul += p;
+        if ul < p { uh++; }
+    }
+    var lh = xh;
+    var ll = xl;
+    for i in (if frac != 0 { 2 } else { 1 }) {
+        if ll < p { lh--; }
+        ll -= p;
+    }
+    let low = ((1 as u64) << t) - 1;
+    var vr = (xh << (64 - t)) | (xl >> t);
+    var vp = (uh << (64 - t)) | (ul >> t);
+    var vm = (lh << (64 - t)) | (ll >> t);
+    let digits0 = if vr >= 1000000000000000000 { 19 } else { 18 };
+    var vr_exact = (xl & low) == 0;
+    var vm_exact = even && (ll & low) == 0;
+    if !even && (ul & low) == 0 { vp--; }
+    var removed = 0;
+    var c: u64 = 0;
+    if !vr_exact && !vm_exact {
+        // Nearly always neither x * 10^k nor an included lower bound is
+        // exact, and the digits dropped only round: ryu's common case, two
+        // digits a step first, then one.
+        var round_up = false;
+        let vp100 = vp / 100;
+        let vm100 = vm / 100;
+        if vp100 > vm100 {
+            let vr100 = vr / 100;
+            round_up = vr - 100 * vr100 >= 50;
+            vr = vr100;
+            vp = vp100;
+            vm = vm100;
+            removed = 2;
+        }
+        loop {
+            let vp10 = vp / 10;
+            let vm10 = vm / 10;
+            if vp10 <= vm10 { break; }
+            let vr10 = vr / 10;
+            round_up = vr - 10 * vr10 >= 5;
+            vr = vr10;
+            vp = vp10;
+            vm = vm10;
+            removed++;
+        }
+        c = vr + (if vr == vm || round_up { 1 } else { 0 });
+    } else {
+        var last: u64 = 0;
+        loop {
+            let vp10 = vp / 10;
+            let vm10 = vm / 10;
+            if vp10 <= vm10 { break; }
+            let vr10 = vr / 10;
+            vm_exact = vm_exact && vm - 10 * vm10 == 0;
+            vr_exact = vr_exact && last == 0;
+            last = vr - 10 * vr10;
+            vr = vr10;
+            vp = vp10;
+            vm = vm10;
+            removed++;
+        }
+        if vm_exact {
+            loop {
+                let vm10 = vm / 10;
+                if vm - 10 * vm10 != 0 { break; }
+                let vr10 = vr / 10;
+                vr_exact = vr_exact && last == 0;
+                last = vr - 10 * vr10;
+                vr = vr10;
+                vp /= 10;
+                vm = vm10;
+                removed++;
+            }
+        }
+        if vr_exact && last == 5 && vr % 2 == 0 { last = 4; }
+        c = vr + (if (vr == vm && !vm_exact) || last >= 5 { 1 } else { 0 });
+    }
+    var len = digits0 - removed;
+    if c >= POW10_U64[len] { len++; }
+    put_digits(out[..len], c);
+    return len, len + removed - k;
+}
+
+// The two digits of each number below 100, so that digits come out of a
+// division by 100 two at a time.
+let float_text::DIGIT_PAIRS = "00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899";
+
+// The decimal digits of v, below 10^out.len, zero-padded to fill out: eight
+// at a time from the right, and what is left above them two at a time.
+inline fn float_text::put_digits(out: u8[:], v: u64) {
+    var x = v;
+    var i = out.len;
+    while i >= 8 {
+        put8(out, i - 8, x % 100000000);
+        x /= 100000000;
+        i -= 8;
+    }
+    while i >= 2 {
+        let r = x % 100;
+        x /= 100;
+        i -= 2;
+        out[i] = DIGIT_PAIRS[2 * r];
+        out[i + 1] = DIGIT_PAIRS[2 * r + 1];
+    }
+    if i == 1 { out[0] = ('0' + x) as! u8; }
+}
+
+// v, below 10^8, as 8 digits into out[at..at + 8], all at once: four lanes
+// of the 64-bit word split their numbers by multiplying by reciprocals until
+// each byte holds one digit.
+fn float_text::put8(out: u8[:], at: i64, v: u64) {
+    let merged = (v / 10000) | ((v % 10000) << 32);
+    let top = ((merged * 10486) >> 20) & 0x0000007F0000007F;
+    let hundreds = ((merged - 100 * top) << 16) + top;
+    var tens = ((hundreds * 103) >> 10) & 0x000F000F000F000F;
+    tens += (hundreds - 10 * tens) << 8;
+    let w = tens | 0x3030303030303030;
+    let o = out[at..at + 8];
+    for j in 8 { o[j] = (w >> (8 * j)) as! u8; }
+}
 
 // The double nearest to D * 10^e10, D the decimal digits text[from..to]
 // (a point among them is passed over), given an estimate v within a few
