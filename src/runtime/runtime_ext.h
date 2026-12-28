@@ -503,7 +503,7 @@ GS_API uint8_t gs_trim_memory(void);
    writes (runtime_impl.h's gs_float_digits), into dig, which holds at least
    17. Their count, and in *point the power of ten they are a fraction of:
    they spell 0.d1 d2 ... * 10^*point. 0 for zero, NaN and the infinities.
-   Behind std's float_text::shortest_digits, for json's format_number. */
+   Behind std's float_text::exact_digits. */
 GS_API int64_t gs_f64_digits(double x, sl_u8 dig, int64_t *point);
 /* std's slice_pool (stdlib/slice_pool_internal.goose) keeps its freelist in
    a checked copy of the runtime's span tree (runtime_os.h): `nodes` is a

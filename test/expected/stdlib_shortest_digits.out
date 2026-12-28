@@ -1,0 +1,6 @@
+random bits: 829 fast, 19166 exact, 0 wrong
+random near the range: 33980 fast, 6020 exact, 0 wrong
+powers of two: 425 fast, 9805 exact, 0 wrong
+powers of ten: 125 fast, 2955 exact, 0 wrong
+whole numbers with zeros: 26450 fast, 1550 exact, 0 wrong
+near ties: 14000 fast, 0 exact, 0 wrong
