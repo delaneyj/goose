@@ -1,0 +1,8 @@
+worker starts: 0 0 Cell { 0, 0.0 } [] -inf
+main sees: 0 0 Cell { 0, 0.0 } [] -inf
+worker ends: 10 10 Cell { 10, 0.0 } [10] 2.0
+main ends: 1 1 Cell { 1, 0.0 } [1] 2.0
+worker starts: 1 1 Cell { 1, 0.0 } [1] 2.0
+main sees: 1 1 Cell { 1, 0.0 } [1] 2.0
+worker ends: 21 21 Cell { 21, 0.0 } [1, 20] 2.0
+main ends: 2 2 Cell { 2, 0.0 } [1, 1] 2.0

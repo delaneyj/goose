@@ -1033,6 +1033,7 @@ inline void CodeGen::InitGlobalValue(VarDef *d, Node *init) {
         // the store out keeps the pages of a large array untouched. A C host
         // can end a library's program and start it again over the globals
         // the last run left (goose_exit), so there the zeros are written.
+        // Cases: codegen/global_zero_values.goose, threads/host_exit.goose.
     } else {
         // For the same reason nothing reads the global while its value is
         // built there (Dst::fresh).
